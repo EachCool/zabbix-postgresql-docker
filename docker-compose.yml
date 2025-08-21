@@ -1,0 +1,115 @@
+version: '3.8'
+
+services:
+  # PostgreSQL
+  postgres:
+    image: postgres:17-alpine
+    container_name: zabbix-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix_password
+      POSTGRES_DB: zabbix
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zabbix"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - zabbix-network
+
+  # Zabbix Server
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.4-latest
+    container_name: zabbix-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix_password
+      POSTGRES_DB: zabbix
+      ZBX_LISTENPORT: 10051
+      ZBX_CACHESIZE: 512M
+      ZBX_HISTORYCACHESIZE: 128M
+      ZBX_TRENDCACHESIZE: 128M
+      ZBX_VALUECACHESIZE: 64M
+    volumes:
+      - zabbix_alertscripts:/usr/lib/zabbix/alertscripts
+      - zabbix_externalscripts:/usr/lib/zabbix/externalscripts
+      - zabbix_modules:/var/lib/zabbix/modules
+      - zabbix_enc:/var/lib/zabbix/enc
+      - zabbix_ssldocs:/var/lib/zabbix/ssl/certs
+      - zabbix_sslkeys:/var/lib/zabbix/ssl/keys
+      - zabbix_sslca:/var/lib/zabbix/ssl/ssl_ca
+    ports:
+      - "10051:10051"
+    networks:
+      - zabbix-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "50m"
+        max-file: "3"
+
+  # Zabbix Web (Nginx + PHP)
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.4-latest
+    container_name: zabbix-web
+    restart: unless-stopped
+    depends_on:
+      - postgres
+      - zabbix-server
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      DB_SERVER_HOST: postgres
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix_password
+      POSTGRES_DB: zabbix
+      PHP_TZ: Asia/Shanghai
+      ZBX_SERVER_PORT: 10051
+    ports:
+      - "8080:8080"
+    networks:
+      - zabbix-network
+
+  # Zabbix Agent
+  zabbix-agent:
+    image: zabbix/zabbix-agent:alpine-7.4-latest
+    container_name: zabbix-agent
+    restart: unless-stopped
+    depends_on:
+      - zabbix-server
+    environment:
+      ZBX_SERVER_HOST: zabbix-server
+      ZBX_AGENT_PORT: 10050
+      ZBX_HOSTNAME: zabbix-agent-container
+    ports:
+      - "10050:10050"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    networks:
+      - zabbix-network
+
+networks:
+  zabbix-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  zabbix_alertscripts:
+  zabbix_externalscripts:
+  zabbix_modules:
+  zabbix_enc:
+  zabbix_ssldocs:
+  zabbix_sslkeys:
+  zabbix_sslca:
+
